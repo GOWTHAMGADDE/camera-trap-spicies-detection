@@ -1,0 +1,7 @@
+path: C:/Users/GOWTHAM GADDE/OneDrive - K L University/Desktop/capstone/dataset
+train: images/train
+val: images/val
+test: images/test
+
+nc: 20
+names: ['tiger', 'leopard', 'elephant', 'cheetah', 'lion', 'zebra', 'giraffe', 'wild_boar', 'spotted_deer', 'fox', 'wolf', 'brown_bear', 'black_bear', 'hyena', 'bison', 'rhinoceros', 'hippopotamus', 'kangaroo', 'coyote', 'jackal']
