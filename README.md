@@ -125,3 +125,4 @@ Detailed capstone documentation is available in the `docs/` folder:
 - [30+ Viva Voce Questions & Answers](docs/viva_questions_and_answers.md)
 - [Development Status Tracker](DEVELOPMENT_STATUS.md)
 "# camera-trap-spicies-detection" 
+"# camera-trap-spicies-detection" 
