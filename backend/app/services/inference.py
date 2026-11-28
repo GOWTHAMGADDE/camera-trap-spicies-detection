@@ -10,6 +10,12 @@ from backend.app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+ANIMAL_LABELS = frozenset("""
+    bird cat dog horse sheep cow elephant bear zebra giraffe tiger leopard cheetah lion
+    wild_boar spotted_deer fox wolf brown_bear black_bear hyena bison rhinoceros
+    hippopotamus kangaroo coyote jackal
+""".split())
+
 class ModelInferenceService:
     _instance: Optional["ModelInferenceService"] = None
     _model: Optional[YOLO] = None
@@ -27,7 +33,7 @@ class ModelInferenceService:
             mpath = "yolov8n.pt"
         logger.info(f"Loading YOLO model into memory from: {mpath}")
         self._model = YOLO(str(mpath))
-        self.class_names = self._model.names
+        self.class_names = {i: name for i, name in self._model.names.items() if name in ANIMAL_LABELS}
         logger.info(f"YOLO model ready with {len(self.class_names)} classes.")
 
     def run_detection(
@@ -44,6 +50,7 @@ class ModelInferenceService:
         start_time = time.time()
         results = self._model.predict(
             source=str(image_path),
+            classes=list(self.class_names),
             conf=conf_threshold,
             iou=iou_threshold,
             save=False,

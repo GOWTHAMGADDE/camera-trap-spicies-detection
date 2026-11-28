@@ -1,29 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Aperture,
-  LayoutDashboard,
   ScanLine,
   Layers,
   Archive as ArchiveIcon,
   Fingerprint,
-  ChartNoAxesColumn,
-  BookOpen,
   Command,
   Menu,
 } from "lucide-react";
-import { Overview } from "./pages/Overview";
 import { Workbench } from "./pages/Workbench";
-import { Archive, Catalog, Methodology } from "./pages/Archive";
+import { Archive, Catalog } from "./pages/Archive";
 import { Modal } from "./ui";
 
 const routes = [
-  { id: "dashboard", name: "Field overview", icon: LayoutDashboard },
-  { id: "detect", name: "Frame analysis", icon: ScanLine },
-  { id: "batch", name: "Batch analysis", icon: Layers },
-  { id: "history", name: "Observation archive", icon: ArchiveIcon },
-  { id: "species", name: "Species index", icon: Fingerprint },
-  { id: "reports", name: "Field analytics", icon: ChartNoAxesColumn },
-  { id: "about", name: "Methodology", icon: BookOpen },
+  { id: "detect", name: "Detect animals", icon: ScanLine },
+  { id: "batch", name: "Detect in multiple images", icon: Layers },
+  { id: "history", name: "Detection history", icon: ArchiveIcon },
+  { id: "species", name: "Supported animals", icon: Fingerprint },
 ] as const;
 function route() {
   return (
@@ -82,10 +75,10 @@ export default function App() {
         Skip to workspace
       </a>
       <aside className="rail">
-        <a className="brand" href="#dashboard">
+        <a className="brand" href="#detect">
           <Aperture />
           <span>
-            Fieldmark<small>Camera trap lab</small>
+            Fieldmark<small>Animal detection</small>
           </span>
         </a>
         <button
@@ -124,7 +117,7 @@ export default function App() {
       </aside>
       <main id="content" tabIndex={-1} ref={main} className="stage">
         <div className="topline">
-          <span className="mono">Field station / {page.name}</span>
+          <span className="mono">Animal detection / {page.name}</span>
           <button
             className="icon-btn"
             onClick={openPalette}
@@ -133,14 +126,11 @@ export default function App() {
             <Command />
           </button>
         </div>
-        {page.id === "dashboard" && <Overview />}
-        {page.id === "reports" && <Overview reports />}
         {(page.id === "detect" || page.id === "batch") && (
           <Workbench key={page.id} batch={page.id === "batch"} />
         )}
         {page.id === "history" && <Archive />}
         {page.id === "species" && <Catalog />}
-        {page.id === "about" && <Methodology />}
       </main>
       {palette && (
         <Modal title="Jump to workspace" close={() => setPalette(false)}>

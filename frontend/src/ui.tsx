@@ -151,7 +151,7 @@ export function FrameDetails({ frame }: { frame: Frame }) {
         <p className="empty">
           {frame.status?.startsWith("error")
             ? frame.status
-            : "No detections in this frame."}
+            : "No supported animals detected in this image."}
         </p>
       )}
     </div>

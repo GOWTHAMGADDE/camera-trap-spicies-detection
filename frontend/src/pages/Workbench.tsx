@@ -78,10 +78,10 @@ export function Workbench({ batch }: { batch: boolean }) {
   return (
     <>
       <Heading
-        title={batch ? "Batch analysis" : "Frame analysis"}
+        title={batch ? "Detect animals in multiple images" : "Animal species detection"}
         description={
           batch
-            ? "Process a collection of camera-trap images in one pass."
+            ? "Upload camera-trap images to identify animals across a collection."
             : "Inspect a camera-trap image and identify the animals in view."
         }
       />
@@ -140,7 +140,7 @@ export function Workbench({ batch }: { batch: boolean }) {
           )}
         </section>
         <section className="panel stack">
-          <span className="caption">YOLOv8 inference</span>
+          <span className="caption">Animal recognition</span>
           <h2>Detection controls</h2>
           <Threshold
             label="Minimum confidence"
@@ -160,7 +160,7 @@ export function Workbench({ batch }: { batch: boolean }) {
             onClick={run}
           >
             <Crosshair />
-            {busy ? "Analyzing…" : batch ? "Analyze batch" : "Analyze frame"}
+            {busy ? "Analyzing…" : batch ? "Detect animals in batch" : "Detect animals"}
           </button>
           {busy && (
             <p className="busy mono" role="status">

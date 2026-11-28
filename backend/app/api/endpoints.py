@@ -18,7 +18,7 @@ from backend.app.schemas.detection import (
     DashboardStatistics,
     SpeciesStat
 )
-from backend.app.services.inference import inference_service
+from backend.app.services.inference import ANIMAL_LABELS, inference_service
 
 router = APIRouter()
 
@@ -201,6 +201,21 @@ async def detect_batch_images(
     )
 
 
+def animal_frame(frame: Detection):
+    observations = [
+        {"id": o.id, "species": o.species_name, "class_id": o.class_id,
+         "confidence": o.confidence,
+         "bbox": {"x1": o.bbox_x1, "y1": o.bbox_y1, "x2": o.bbox_x2, "y2": o.bbox_y2}}
+        for o in frame.observations if o.species_name in ANIMAL_LABELS
+    ]
+    return {
+        "id": frame.id, "filename": frame.filename, "status": "success",
+        "annotated_image_url": frame.annotated_image_path if len(observations) == len(frame.observations) else None,
+        "total_detections": len(observations), "processing_duration_ms": frame.processing_duration_ms,
+        "upload_timestamp": frame.upload_timestamp, "detections": observations
+    }
+
+
 @router.get("/detections")
 def get_detections_history(
     skip: int = Query(0, ge=0),
@@ -210,33 +225,12 @@ def get_detections_history(
 ):
     query = db.query(Detection).order_by(desc(Detection.upload_timestamp))
     if species:
-        query = query.join(Detection.observations).filter(AnimalObservation.species_name == species)
+        query = query.join(Detection.observations).filter(AnimalObservation.species_name == species, AnimalObservation.species_name.in_(ANIMAL_LABELS))
 
     total = query.count()
     items = query.offset(skip).limit(limit).all()
 
-    formatted = []
-    for item in items:
-        obs_list = [
-            {
-                "id": o.id,
-                "species": o.species_name,
-                "class_id": o.class_id,
-                "confidence": o.confidence,
-                "bbox": {"x1": o.bbox_x1, "y1": o.bbox_y1, "x2": o.bbox_x2, "y2": o.bbox_y2}
-            } for o in item.observations
-        ]
-        formatted.append({
-            "id": item.id,
-            "filename": item.filename,
-            "annotated_image_url": item.annotated_image_path,
-            "total_detections": item.total_animals,
-            "processing_duration_ms": item.processing_duration_ms,
-            "upload_timestamp": item.upload_timestamp,
-            "detections": obs_list
-        })
-
-    return {"total": total, "items": formatted}
+    return {"total": total, "items": [animal_frame(item) for item in items]}
 
 
 @router.get("/detections/{id}")
@@ -245,32 +239,15 @@ def get_detection_by_id(id: int, db: Session = Depends(get_db)):
     if not det:
         raise HTTPException(status_code=404, detail="Detection record not found")
     
-    obs_list = [
-        {
-            "id": o.id,
-            "species": o.species_name,
-            "class_id": o.class_id,
-            "confidence": o.confidence,
-            "bbox": {"x1": o.bbox_x1, "y1": o.bbox_y1, "x2": o.bbox_x2, "y2": o.bbox_y2}
-        } for o in det.observations
-    ]
-    return {
-        "id": det.id,
-        "filename": det.filename,
-        "annotated_image_url": det.annotated_image_path,
-        "total_detections": det.total_animals,
-        "processing_duration_ms": det.processing_duration_ms,
-        "upload_timestamp": det.upload_timestamp,
-        "detections": obs_list
-    }
+    return animal_frame(det)
 
 
 @router.get("/statistics")
 def get_dashboard_statistics(db: Session = Depends(get_db)):
     total_images = db.query(Detection).count()
-    total_animals = db.query(AnimalObservation).count()
-    unique_species = db.query(func.count(func.distinct(AnimalObservation.species_name))).scalar() or 0
-    avg_conf = db.query(func.avg(AnimalObservation.confidence)).scalar() or 0.0
+    total_animals = db.query(AnimalObservation).filter(AnimalObservation.species_name.in_(ANIMAL_LABELS)).count()
+    unique_species = db.query(func.count(func.distinct(AnimalObservation.species_name))).filter(AnimalObservation.species_name.in_(ANIMAL_LABELS)).scalar() or 0
+    avg_conf = db.query(func.avg(AnimalObservation.confidence)).filter(AnimalObservation.species_name.in_(ANIMAL_LABELS)).scalar() or 0.0
 
     # Species breakdown
     species_counts = (
@@ -280,6 +257,7 @@ def get_dashboard_statistics(db: Session = Depends(get_db)):
             func.count(AnimalObservation.id).label("count"),
             func.avg(AnimalObservation.confidence).label("avg_conf")
         )
+        .filter(AnimalObservation.species_name.in_(ANIMAL_LABELS))
         .group_by(AnimalObservation.species_name, AnimalObservation.class_id)
         .order_by(desc("count"))
         .all()
@@ -296,25 +274,7 @@ def get_dashboard_statistics(db: Session = Depends(get_db)):
 
     # Recent 5 detections
     recent = db.query(Detection).order_by(desc(Detection.upload_timestamp)).limit(5).all()
-    recent_formatted = [
-        {
-            "id": r.id,
-            "filename": r.filename,
-            "status": "success",
-            "total_detections": r.total_animals,
-            "processing_duration_ms": r.processing_duration_ms,
-            "annotated_image_url": r.annotated_image_path,
-            "upload_timestamp": r.upload_timestamp,
-            "detections": [
-                {
-                    "species": o.species_name,
-                    "class_id": o.class_id,
-                    "confidence": o.confidence,
-                    "bbox": {"x1": o.bbox_x1, "y1": o.bbox_y1, "x2": o.bbox_x2, "y2": o.bbox_y2}
-                } for o in r.observations
-            ]
-        } for r in recent
-    ]
+    recent_formatted = [animal_frame(frame) for frame in recent]
 
     return {
         "total_images_analyzed": total_images,
@@ -361,6 +321,7 @@ def export_observations_csv(db: Session = Depends(get_db)):
             AnimalObservation.created_at
         )
         .join(Detection, AnimalObservation.detection_id == Detection.id)
+        .filter(AnimalObservation.species_name.in_(ANIMAL_LABELS))
         .order_by(desc(AnimalObservation.created_at))
         .all()
     )
