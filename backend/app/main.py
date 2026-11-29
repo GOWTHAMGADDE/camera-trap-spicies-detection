@@ -32,9 +32,8 @@ app.add_middleware(
 )
 
 # Mount outputs/predictions for serving annotated imagery
-predictions_dir = Path("outputs/predictions")
-predictions_dir.mkdir(parents=True, exist_ok=True)
-app.mount("/api/static/predictions", StaticFiles(directory=str(predictions_dir)), name="predictions")
+settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/api/static/predictions", StaticFiles(directory=str(settings.UPLOAD_DIR)), name="predictions")
 
 # Register API Router
 app.include_router(api_router, prefix="/api")

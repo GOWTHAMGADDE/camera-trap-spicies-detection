@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     
     # Base paths
     BASE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent
-    MODEL_PATH: Path = BASE_DIR / "models" / "best.pt"
+    MODEL_PATH: Path = BASE_DIR / "models" / "capstone_model.pt"
     UPLOAD_DIR: Path = BASE_DIR / "outputs" / "predictions"
     DATA_YAML: Path = BASE_DIR / "dataset" / "data.yaml"
     

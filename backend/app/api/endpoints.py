@@ -18,48 +18,33 @@ from backend.app.schemas.detection import (
     DashboardStatistics,
     SpeciesStat
 )
-from backend.app.services.inference import ANIMAL_LABELS, inference_service
+from backend.app.services.inference import inference_service
 
 router = APIRouter()
 
-def validate_uploaded_image(file: UploadFile):
-    ext = file.filename.split(".")[-1].lower() if "." in file.filename else ""
+
+def validate_uploaded_image(file: UploadFile) -> str:
+    filename = Path(file.filename or "").name
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext not in settings.ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported file format '{ext}'. Allowed: {', '.join(settings.ALLOWED_EXTENSIONS)}"
+            detail=f"Unsupported file format '{ext}'. Allowed: {', '.join(sorted(settings.ALLOWED_EXTENSIONS))}"
         )
+    return filename
 
 
-@router.post("/detect", response_model=DetectionResponse)
-async def detect_single_image(
-    file: UploadFile = File(...),
-    conf_threshold: float = Form(settings.DEFAULT_CONF_THRESHOLD),
-    iou_threshold: float = Form(settings.DEFAULT_IOU_THRESHOLD),
-    db: Session = Depends(get_db)
-):
-    validate_uploaded_image(file)
-
-    # Secure unique filename
-    unique_id = uuid.uuid4().hex[:8]
-    ext = file.filename.split(".")[-1].lower()
-    safe_filename = f"{unique_id}_{file.filename}"
-    temp_path = settings.UPLOAD_DIR / safe_filename
-
-    # Save uploaded file
-    with open(temp_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    # Run YOLO inference
-    detections, annotated_url, duration_ms = inference_service.run_detection(
-        image_path=temp_path,
-        conf_threshold=conf_threshold,
-        iou_threshold=iou_threshold
-    )
-
-    # Persist in SQLite
+def _save_detection_record(
+    db: Session,
+    filename: str,
+    temp_path: Path,
+    detections: list,
+    annotated_url: str,
+    duration_ms: float,
+) -> Detection:
+    """Persist a Detection, its AnimalObservations, and update Species summary counts."""
     db_detection = Detection(
-        filename=file.filename,
+        filename=filename,
         original_image_path=str(temp_path),
         annotated_image_path=annotated_url,
         processing_status="completed",
@@ -83,7 +68,6 @@ async def detect_single_image(
         )
         db.add(obs)
 
-        # Update species statistics summary table
         spec_entry = db.query(Species).filter(Species.species_name == det["species"]).first()
         if not spec_entry:
             spec_entry = Species(
@@ -101,10 +85,49 @@ async def detect_single_image(
             spec_entry.total_detection_count = new_cnt
 
     db.commit()
+    return db_detection
+
+
+@router.post("/detect", response_model=DetectionResponse)
+async def detect_single_image(
+    file: UploadFile = File(...),
+    conf_threshold: float = Form(settings.DEFAULT_CONF_THRESHOLD),
+    iou_threshold: float = Form(settings.DEFAULT_IOU_THRESHOLD),
+    db: Session = Depends(get_db)
+):
+    filename = validate_uploaded_image(file)
+
+    unique_id = uuid.uuid4().hex[:8]
+    temp_path = settings.UPLOAD_DIR / f"{unique_id}_{filename}"
+
+    with open(temp_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    try:
+        detections, annotated_url, duration_ms = inference_service.run_detection(
+            image_path=temp_path,
+            conf_threshold=conf_threshold,
+            iou_threshold=iou_threshold
+        )
+    except ValueError as exc:
+        temp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        temp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"Inference failed: {str(exc)}") from exc
+
+    db_detection = _save_detection_record(
+        db=db,
+        filename=filename,
+        temp_path=temp_path,
+        detections=detections,
+        annotated_url=annotated_url,
+        duration_ms=duration_ms,
+    )
 
     return DetectionResponse(
         id=db_detection.id,
-        filename=file.filename,
+        filename=filename,
         status="success",
         total_detections=len(detections),
         processing_duration_ms=duration_ms,
@@ -127,11 +150,12 @@ async def detect_batch_images(
     total_animals = 0
 
     for file in files:
+        temp_path: Optional[Path] = None
+        fallback_name = Path(file.filename or "unknown").name
         try:
-            validate_uploaded_image(file)
+            filename = validate_uploaded_image(file)
             unique_id = uuid.uuid4().hex[:8]
-            safe_filename = f"{unique_id}_{file.filename}"
-            temp_path = settings.UPLOAD_DIR / safe_filename
+            temp_path = settings.UPLOAD_DIR / f"{unique_id}_{filename}"
 
             with open(temp_path, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
@@ -142,36 +166,18 @@ async def detect_batch_images(
                 iou_threshold=iou_threshold
             )
 
-            db_detection = Detection(
-                filename=file.filename,
-                original_image_path=str(temp_path),
-                annotated_image_path=annotated_url,
-                processing_status="completed",
-                processing_duration_ms=duration_ms,
-                total_animals=len(detections)
+            db_detection = _save_detection_record(
+                db=db,
+                filename=filename,
+                temp_path=temp_path,
+                detections=detections,
+                annotated_url=annotated_url,
+                duration_ms=duration_ms,
             )
-            db.add(db_detection)
-            db.commit()
-            db.refresh(db_detection)
-
-            for det in detections:
-                obs = AnimalObservation(
-                    detection_id=db_detection.id,
-                    species_name=det["species"],
-                    class_id=det["class_id"],
-                    confidence=det["confidence"],
-                    bbox_x1=det["bbox"]["x1"],
-                    bbox_y1=det["bbox"]["y1"],
-                    bbox_x2=det["bbox"]["x2"],
-                    bbox_y2=det["bbox"]["y2"]
-                )
-                db.add(obs)
-
-            db.commit()
 
             results.append(DetectionResponse(
                 id=db_detection.id,
-                filename=file.filename,
+                filename=filename,
                 status="success",
                 total_detections=len(detections),
                 processing_duration_ms=duration_ms,
@@ -181,12 +187,26 @@ async def detect_batch_images(
             ))
             successful += 1
             total_animals += len(detections)
-        except Exception as e:
+        except HTTPException as exc:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
             failed += 1
             results.append(DetectionResponse(
                 id=None,
-                filename=file.filename,
-                status=f"error: {str(e)}",
+                filename=fallback_name,
+                status=f"error: {exc.detail}",
+                total_detections=0,
+                processing_duration_ms=0.0,
+                detections=[]
+            ))
+        except Exception as exc:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+            failed += 1
+            results.append(DetectionResponse(
+                id=None,
+                filename=fallback_name,
+                status=f"error: {str(exc)}",
                 total_detections=0,
                 processing_duration_ms=0.0,
                 detections=[]
@@ -206,11 +226,11 @@ def animal_frame(frame: Detection):
         {"id": o.id, "species": o.species_name, "class_id": o.class_id,
          "confidence": o.confidence,
          "bbox": {"x1": o.bbox_x1, "y1": o.bbox_y1, "x2": o.bbox_x2, "y2": o.bbox_y2}}
-        for o in frame.observations if o.species_name in ANIMAL_LABELS
+        for o in frame.observations
     ]
     return {
         "id": frame.id, "filename": frame.filename, "status": "success",
-        "annotated_image_url": frame.annotated_image_path if len(observations) == len(frame.observations) else None,
+        "annotated_image_url": frame.annotated_image_path,
         "total_detections": len(observations), "processing_duration_ms": frame.processing_duration_ms,
         "upload_timestamp": frame.upload_timestamp, "detections": observations
     }
@@ -225,7 +245,7 @@ def get_detections_history(
 ):
     query = db.query(Detection).order_by(desc(Detection.upload_timestamp))
     if species:
-        query = query.join(Detection.observations).filter(AnimalObservation.species_name == species, AnimalObservation.species_name.in_(ANIMAL_LABELS))
+        query = query.join(Detection.observations).filter(AnimalObservation.species_name == species).distinct()
 
     total = query.count()
     items = query.offset(skip).limit(limit).all()
@@ -245,9 +265,9 @@ def get_detection_by_id(id: int, db: Session = Depends(get_db)):
 @router.get("/statistics")
 def get_dashboard_statistics(db: Session = Depends(get_db)):
     total_images = db.query(Detection).count()
-    total_animals = db.query(AnimalObservation).filter(AnimalObservation.species_name.in_(ANIMAL_LABELS)).count()
-    unique_species = db.query(func.count(func.distinct(AnimalObservation.species_name))).filter(AnimalObservation.species_name.in_(ANIMAL_LABELS)).scalar() or 0
-    avg_conf = db.query(func.avg(AnimalObservation.confidence)).filter(AnimalObservation.species_name.in_(ANIMAL_LABELS)).scalar() or 0.0
+    total_animals = db.query(AnimalObservation).count()
+    unique_species = db.query(func.count(func.distinct(AnimalObservation.species_name))).scalar() or 0
+    avg_conf = db.query(func.avg(AnimalObservation.confidence)).scalar() or 0.0
 
     # Species breakdown
     species_counts = (
@@ -257,7 +277,6 @@ def get_dashboard_statistics(db: Session = Depends(get_db)):
             func.count(AnimalObservation.id).label("count"),
             func.avg(AnimalObservation.confidence).label("avg_conf")
         )
-        .filter(AnimalObservation.species_name.in_(ANIMAL_LABELS))
         .group_by(AnimalObservation.species_name, AnimalObservation.class_id)
         .order_by(desc("count"))
         .all()
@@ -321,7 +340,6 @@ def export_observations_csv(db: Session = Depends(get_db)):
             AnimalObservation.created_at
         )
         .join(Detection, AnimalObservation.detection_id == Detection.id)
-        .filter(AnimalObservation.species_name.in_(ANIMAL_LABELS))
         .order_by(desc(AnimalObservation.created_at))
         .all()
     )

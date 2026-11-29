@@ -10,11 +10,6 @@ from backend.app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-ANIMAL_LABELS = frozenset("""
-    bird cat dog horse sheep cow elephant bear zebra giraffe tiger leopard cheetah lion
-    wild_boar spotted_deer fox wolf brown_bear black_bear hyena bison rhinoceros
-    hippopotamus kangaroo coyote jackal
-""".split())
 
 class ModelInferenceService:
     _instance: Optional["ModelInferenceService"] = None
@@ -29,11 +24,10 @@ class ModelInferenceService:
     def _load_model(self):
         mpath = settings.MODEL_PATH
         if not mpath.exists():
-            logger.warning(f"Model path {mpath} does not exist. Using fallback pretrained weights.")
-            mpath = "yolov8n.pt"
+            raise FileNotFoundError(f"Trained model not found at {mpath}")
         logger.info(f"Loading YOLO model into memory from: {mpath}")
         self._model = YOLO(str(mpath))
-        self.class_names = {i: name for i, name in self._model.names.items() if name in ANIMAL_LABELS}
+        self.class_names = {int(i): str(name) for i, name in self._model.names.items()}
         logger.info(f"YOLO model ready with {len(self.class_names)} classes.")
 
     def run_detection(
@@ -47,10 +41,18 @@ class ModelInferenceService:
         Runs single image inference, draws bounding boxes, labels with confidence,
         and saves annotated image. Returns list of detections, annotated image relative url, and latency ms.
         """
+        # Validate and read image before inference so invalid/corrupted files fail cleanly
+        img_bgr = cv2.imread(str(image_path))
+        if img_bgr is None:
+            try:
+                with Image.open(image_path) as pil_img:
+                    img_bgr = np.array(pil_img.convert("RGB"))[:, :, ::-1].copy()
+            except Exception as exc:
+                raise ValueError(f"Invalid or unreadable image file: {image_path.name}") from exc
+
         start_time = time.time()
         results = self._model.predict(
             source=str(image_path),
-            classes=list(self.class_names),
             conf=conf_threshold,
             iou=iou_threshold,
             save=False,
@@ -61,14 +63,6 @@ class ModelInferenceService:
         detections = []
         result = results[0]
         boxes = result.boxes
-
-        # Read image with OpenCV for custom clear annotation
-        img_bgr = cv2.imread(str(image_path))
-        if img_bgr is None:
-            # Fallback PIL
-            img_bgr = np.array(Image.open(image_path).convert("RGB"))[:, :, ::-1]
-
-        h, w, _ = img_bgr.shape
 
         color_palette = [
             (34, 197, 94),   # Green
@@ -104,15 +98,15 @@ class ModelInferenceService:
                 ix1, iy1, ix2, iy2 = int(x1), int(y1), int(x2), int(y2)
                 cv2.rectangle(img_bgr, (ix1, iy1), (ix2, iy2), color, 3)
 
-                label_text = f"{species_name.capitalize()} {conf * 100:.1f}%"
+                label_text = f"{species_name} {conf * 100:.1f}%"
                 font = cv2.FONT_HERSHEY_SIMPLEX
                 font_scale = 0.6
                 thickness = 2
-                (tw, th), baseline = cv2.getTextSize(label_text, font, font_scale, thickness)
+                (tw, th), _ = cv2.getTextSize(label_text, font, font_scale, thickness)
 
-                # Label background rectangle
-                cv2.rectangle(img_bgr, (ix1, iy1 - th - 10), (ix1 + tw + 6, iy1), color, -1)
-                cv2.putText(img_bgr, label_text, (ix1 + 3, iy1 - 5), font, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
+                label_bottom = max(iy1, th + 10)
+                cv2.rectangle(img_bgr, (ix1, label_bottom - th - 10), (ix1 + tw + 6, label_bottom), color, -1)
+                cv2.putText(img_bgr, label_text, (ix1 + 3, label_bottom - 5), font, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
 
         # Save annotated image
         target_dir = output_annotated_dir or settings.UPLOAD_DIR
